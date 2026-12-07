@@ -1,6 +1,5 @@
 # Crisphive MCP
 
-[![smithery badge](https://smithery.ai/badge/crisphive/crisphive-mcp)](https://smithery.ai/servers/crisphive/crisphive-mcp)
 [![glama score](https://glama.ai/mcp/servers/crisphive/crisphive-mcp/badges/score.svg)](https://glama.ai/mcp/servers/crisphive/crisphive-mcp)
 [![npm](https://img.shields.io/npm/v/%40crisphive%2Fmcp)](https://www.npmjs.com/package/@crisphive/mcp)
 
@@ -116,7 +115,28 @@ Streamable HTTP servers):
 }
 ```
 
-### Other MCP clients (Windsurf, Cline, Zed, LM Studio, …)
+### Cline
+
+Add to `cline_mcp_settings.json` (**MCP Servers → Configure → Configure MCP
+Servers**). Keep `"type": "streamableHttp"`: without it Cline treats a `url`
+entry as an SSE server and the connection fails.
+
+```json
+{
+  "mcpServers": {
+    "crisphive": {
+      "type": "streamableHttp",
+      "url": "https://api.crisphive.com/mcp",
+      "headers": { "Authorization": "Bearer chsk_test_YOUR_KEY" }
+    }
+  }
+}
+```
+
+Agents that install servers for you (Cline, Roo Code, …) can follow
+[llms-install.md](llms-install.md).
+
+### Other MCP clients (Windsurf, Zed, LM Studio, …)
 
 Most clients accept the standard remote-server shape:
 
@@ -135,7 +155,8 @@ Only the URL field name varies in a few clients:
 
 | Client | Config file | URL field |
 |---|---|---|
-| Cline / Roo Code | `cline_mcp_settings.json` | `url` |
+| Cline | `cline_mcp_settings.json` | `url` + `"type": "streamableHttp"` (see above) |
+| Roo Code | `mcp_settings.json` | `url` |
 | Windsurf | `~/.codeium/windsurf/mcp_config.json` | `serverUrl` |
 | Gemini CLI | `~/.gemini/settings.json` | `httpUrl` |
 | Zed | `settings.json` → `context_servers` | `url` |
