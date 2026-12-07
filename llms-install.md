@@ -35,6 +35,17 @@ sandbox key is enough to try every tool.
 Add this entry to `cline_mcp_settings.json`, keeping any servers already in
 the file. Replace `chsk_test_YOUR_KEY` with the user's key.
 
+Where the file is (do not search the whole disk for it):
+
+- Current Cline versions: `~/.cline/data/settings/cline_mcp_settings.json`
+  (on Windows: `%USERPROFILE%\.cline\data\settings\cline_mcp_settings.json`)
+- Older Cline versions in VS Code, under the editor's `globalStorage`:
+  - macOS: `~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json`
+  - Windows: `%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json`
+  - Linux: `~/.config/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json`
+- If neither exists, open it from Cline: **MCP Servers → Configure →
+  Configure MCP Servers**.
+
 ```json
 {
   "mcpServers": {
