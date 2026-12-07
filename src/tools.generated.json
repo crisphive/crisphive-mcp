@@ -333,7 +333,7 @@
     {
       "name": "commitEmergencyReschedule",
       "title": "Commit emergency insert + cascade reschedule",
-      "description": "Commit emergency insert + cascade reschedule\n\nApplies the cascade previewed by /emergency/preview: assigns the emergency job to the technician and pushes the displaced jobs back (or, with `displacement_mode=reassign`, re-staffs them onto their previewed alternates first), atomically. Supports Idempotency-Key. The server recomputes the plan under a lock and fences each job on its status_version — if anything changed since the preview it returns 409 EMERGENCY_RESCHEDULE_PLAN_DRIFTED (re-preview). Same body as preview + optional `emergency_expected_version`. `after_hours_override=true` must match the preview it followed — it drops the non-working-day rejection (this endpoint never runs the technician's working-hours/time-off feasibility check; that only happens on /candidates), and the response carries an AFTER_HOURS warning; the committed job's activity feed also records who authorized the after-hours placement. Isolated feature (see EMERGENCY_RESCHEDULE_DESIGN.md).\n409 NEXT STEPS: EMERGENCY_RESCHEDULE_PLAN_DRIFTED — the schedule changed between your preview and this commit (another booking/move won a lane); `data.drifted[]` names the job(s) whose status_version moved when the fence can attribute it (absent, never empty, when only a length mismatch is known): call /preview again, show the fresh plan, then commit. EMERGENCY_RESCHEDULE_SLOT_OCCUPIED — landing window blocked by an immovable anchor (P0/crew/multi-day); `data.conflicts[]` names it: another tech or time. Other codes — same remedies and `data` shapes as /candidates. EMERGENCY_RESCHEDULE_NO_WORKING_DAY fires on a closed day without after_hours_override and carries `data.override_available: true` — confirm with the coordinator, then retry with the flag.",
+      "description": "Commit emergency insert + cascade reschedule\n\nApplies the cascade previewed by /emergency/preview: assigns the emergency job to the technician and pushes the displaced jobs back (or, with `displacement_mode=reassign`, re-staffs them onto their previewed alternates first), atomically. Supports Idempotency-Key. The server recomputes the plan under a lock and fences each job on its status_version — if anything changed since the preview it returns 409 EMERGENCY_RESCHEDULE_PLAN_DRIFTED (re-preview). Same body as preview + optional `emergency_expected_version`. `after_hours_override=true` must match the preview it followed — it drops the non-working-day rejection (this endpoint never runs the technician's working-hours/time-off feasibility check; that only happens on /candidates), and the response carries an AFTER_HOURS warning; the committed job's activity feed also records who authorized the after-hours placement. Isolated feature (see EMERGENCY_RESCHEDULE_DESIGN.md).\n409 NEXT STEPS: EMERGENCY_RESCHEDULE_PLAN_DRIFTED — the schedule changed between your preview and this commit (another booking/move won a lane). `data.fence` names WHICH guard refused: `primary_version` (the inserted job's own status_version moved — most often because `emergency_expected_version` came from an older read of the job than the preview did: echo `emergency_job_version` from the preview response instead), `primary_transition` (somebody confirmed the job inside the commit itself, a narrow race — a confirm between preview and commit reads as `primary_version`, so the commit's auto-confirm no longer applies), `primary_state` (archived/deleted/completed — a re-preview will not fix it), `move_version` / `move_lane` (a displaced job's version moved, or it was re-staffed onto another technician — `move_lane` is invisible to a version check, since assignment does not bump it) / `move_state`, `overlap` (every row fence passed and two active sessions still collide on the lane; carries `data.technician_id` and NO job), `unknown` (a row fence missed and a re-read explains none of the clauses — reported as itself rather than guessed at). `data.drifted[]` names the job with `expected_version` + `current_version` when the fence knows one; absent, never empty, when it does not. An unrecognised `fence` value renders the generic message and re-previews — the vocabulary is extend-only. Remedy for every value but `primary_state`: call /preview again, show the fresh plan, then commit. EMERGENCY_RESCHEDULE_SLOT_OCCUPIED — landing window blocked by an immovable anchor (P0/crew/multi-day); `data.conflicts[]` names it: another tech or time. Other codes — same remedies and `data` shapes as /candidates. EMERGENCY_RESCHEDULE_NO_WORKING_DAY fires on a closed day without after_hours_override and carries `data.override_available: true` — confirm with the coordinator, then retry with the flag.",
       "method": "POST",
       "path": "/job-requests/emergency/commit",
       "pathParams": [],
@@ -420,7 +420,7 @@
     {
       "name": "commitJobRequestMove",
       "title": "Commit a schedule-board job move",
-      "description": "Commit a schedule-board job move\n\nApplies the move previewed by /move/preview: places the job on the technician at the new time and pushes the displaced jobs back, atomically (per-tech advisory lock; the server recomputes the plan and fences each job on its status_version — drift since the preview returns 409 SCHEDULE_MOVE_PLAN_DRIFTED, re-preview). Same body as preview + optional `expected_version`. See SCHEDULE_BOARD_DESIGN.md.\n409 NEXT STEPS: SCHEDULE_MOVE_PLAN_DRIFTED — the schedule changed since your preview (or expected_move_ids/expected_member_ids no longer match): re-preview, show the fresh plan, commit again; carries no further `data` (the fence cannot attribute the drift to one specific job). All other codes — same remedies AND `data` shapes as /move/preview.",
+      "description": "Commit a schedule-board job move\n\nApplies the move previewed by /move/preview: places the job on the technician at the new time and pushes the displaced jobs back, atomically (per-tech advisory lock; the server recomputes the plan and fences each job on its status_version — drift since the preview returns 409 SCHEDULE_MOVE_PLAN_DRIFTED, re-preview). Same body as preview + optional `expected_version`. See SCHEDULE_BOARD_DESIGN.md.\n409 NEXT STEPS: SCHEDULE_MOVE_PLAN_DRIFTED — the schedule changed since your preview (or expected_move_ids/expected_member_ids no longer match): re-preview, show the fresh plan, commit again. When the refusal came from the shared writer it carries `data.fence` naming the guard (same vocabulary as the emergency commit: primary_version | primary_transition | primary_state | move_version | move_lane | move_state | overlap | unknown) plus `data.drifted[]` (expected_version + current_version) or `data.technician_id` for the overlap guard. A `primary_version` fence usually means `expected_version` came from an older read than the preview — echo `job_version` from the preview response. The two checks this endpoint runs BEFORE the writer (expected_move_ids, expected_member_ids) carry no `fence`. All other codes — same remedies AND `data` shapes as /move/preview.",
       "method": "POST",
       "path": "/job-requests/{id}/move/commit",
       "pathParams": [
@@ -435,6 +435,7 @@
       ],
       "bodyParams": [
         "after_hours_override",
+        "calendar_override",
         "expected_member_ids",
         "expected_move_ids",
         "expected_version",
@@ -455,6 +456,10 @@
           },
           "after_hours_override": {
             "description": "AfterHoursOverride — drop the non-working-day rejection for a P0 whose\ntechnician the coordinator has already phoned. P0 only\n(JOB_REQUEST_AFTER_HOURS_REQUIRES_P0 otherwise), and the preview then\ncarries an AFTER_HOURS warning. Commit must repeat what the preview was\nrun with.",
+            "type": "boolean"
+          },
+          "calendar_override": {
+            "description": "CalendarOverride — place the job on a day the calendar policy does not\nadmit for it (CALENDAR_DAY_CLOSED / CALENDAR_EMERGENCY_ONLY carry\noverride_available). Recorded as job_day_class_override on commit.",
             "type": "boolean"
           },
           "expected_member_ids": {
@@ -524,6 +529,7 @@
       "bodyParams": [
         "after_hours_override",
         "arrival_window_minutes",
+        "calendar_override",
         "scheduled_at",
         "status_version",
         "technician_id"
@@ -546,6 +552,10 @@
           "arrival_window_minutes": {
             "description": "ArrivalWindowMinutes = width (phút) của arrival-window ô khách bấm ở\nslot-picker (chính là time_slot_step_minutes, mặc định 30). Persist để\npost-confirm detail render lại đúng window. Optional; bounds ([5, 240],\nkhớp slot-picker step) validate ở usecase — single authority, một error\ncode (JOB_REQUEST_INVALID_INPUT).",
             "type": "integer"
+          },
+          "calendar_override": {
+            "description": "CalendarOverride (BUSINESS confirm only): confirm at a time the calendar\npolicy refuses (CALENDAR_DAY_CLOSED / CALENDAR_EMERGENCY_ONLY /\nCALENDAR_ASSIGNMENT_MANUAL / CALENDAR_DAY_LIMITED — their data says\noverride_available) for a NAMED technician, any priority p0–p3, a\none-person job, a visit of at most 24h; otherwise\nCALENDAR_OVERRIDE_INVALID with data.reason. Written to the activity feed\nas job_day_class_override. Feasibility (hours, time off, skills, area,\ndouble-booking) still applies — combine with after_hours_override for a\nP0 outside the technician's hours.",
+            "type": "boolean"
           },
           "scheduled_at": {
             "description": "Chosen start time — business-local wall clock (the business_time.datetime value from the time-segments picker), converted to UTC against the job's business timezone. Seconds may be omitted and a space may replace the T. An offset is accepted only when it agrees with the business timezone; a disagreeing one is refused with JOB_REQUEST_INVALID_INPUT naming what it means locally.",
@@ -869,7 +879,7 @@
     {
       "name": "createJobType",
       "title": "Add a job type to the catalog",
-      "description": "Add a job type to the catalog\n\nCreates a kind of work customers can book, such as \"Annual boiler service\" or \"Drain unblocking\". Job types classify bookings: createJobRequest takes an optional `job_type_id` from this catalog and the job keeps the type's name as it was at booking time.\n\n`name` is the only required field and must be unique in the business (JOB_TYPE_DUPLICATE). `status` defaults to active. An inactive type stays in the catalog but cannot be chosen for new job requests; use that rather than deleting a type you may revive.\n\nSend an Idempotency-Key header (the `idempotency_key` argument over MCP) so a retried call replays the original response instead of creating a duplicate type.\n\nOptional default_duration_minutes (+ default_mobilization_minutes / default_demobilization_minutes) set how long this kind of work usually takes: quoteJobRequest uses them when it is sent no job_duration_minutes, so an automation or voice agent can schedule the job without knowing the length. A buffer needs a duration (JOB_TYPE_INVALID_DEFAULT_DURATION).\n\nThis defines the catalog, not a booking. To book actual work use createJobRequest and reference the job type there.",
+      "description": "Add a job type to the catalog\n\nCreates a kind of work customers can book, such as \"Annual boiler service\" or \"Drain unblocking\". Job types classify bookings: createJobRequest takes an optional `job_type_id` from this catalog and the job keeps the type's name as it was at booking time.\n\n`name` is the only required field and must be unique in the business (JOB_TYPE_DUPLICATE). `status` defaults to active. An inactive type stays in the catalog but cannot be chosen for new job requests; use that rather than deleting a type you may revive.\n\nSend an Idempotency-Key header (the `idempotency_key` argument over MCP) so a retried call replays the original response instead of creating a duplicate type.\n\nOptional default_duration_minutes (+ default_mobilization_minutes / default_demobilization_minutes) set how long this kind of work usually takes: quoteJobRequest uses them when it is sent no job_duration_minutes, so an automation or voice agent can schedule the job without knowing the length. A buffer needs a duration (JOB_TYPE_INVALID_DEFAULT_DURATION).\n\nOptional `priority` (p0..p3) is the priority a job of this type is booked with when the booking names none: an explicit booking priority wins, then this, then the business default_priority. If the business configured a surcharge for that priority, job-type reads return it as `surcharge` (a display RULE such as +10% or +5.00 CAD, never a price) and it is snapshotted onto each job booked at that priority.\n\nThis defines the catalog, not a booking. To book actual work use createJobRequest and reference the job type there.",
       "method": "POST",
       "path": "/job-types",
       "pathParams": [],
@@ -884,7 +894,11 @@
         "default_demobilization_minutes",
         "default_duration_minutes",
         "default_mobilization_minutes",
+        "escalation_keywords",
+        "match_keywords",
         "name",
+        "priority",
+        "skill_requirements",
         "status"
       ],
       "inputSchema": {
@@ -915,11 +929,65 @@
             "minimum": 0,
             "type": "integer"
           },
+          "escalation_keywords": {
+            "description": "Words that mean this type's requirements must be considered even when the customer picked another type (\"gas\", \"240v\", \"infected\"). At most 50.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "match_keywords": {
+            "description": "Words in a customer's description that point to this job type (lower-cased, accents folded, matched as whole words). At most 50.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "description": "Job-type name (required) — what the booking form shows as the kind of\nwork. Stored as the canonical English value; per-locale names are a\ndashboard authoring feature.",
             "example": "Survey",
             "maxLength": 255,
             "type": "string"
+          },
+          "priority": {
+            "description": "Priority a job of this type is booked with when the booking request names none: p0 (emergency), p1 (top), p2 (standard), p3 (deferrable). Precedence at booking: an explicit request priority > this > the business default_priority. Omit or \"\" = not set. The legacy \"emergency\" is accepted as p0. Refused with JOB_TYPE_INVALID_PRIORITY otherwise. Applies to FUTURE bookings only.",
+            "example": "p1",
+            "type": "string"
+          },
+          "skill_requirements": {
+            "description": "Skills and certifications a job of this type needs (SKILL_MATCHING_DESIGN.md). Copied onto each job at booking — only the rows whose regions match the job's address — and enforced by the scheduling engine while the business has \"enforce required skills\" on. Each skill in any_of must exist and be active; min_level must not exceed the level count of any skill in the row. Refused with JOB_TYPE_INVALID_SKILL_REQUIREMENT (data.field, data.reason).",
+            "items": {
+              "properties": {
+                "any_of": {
+                  "description": "Skill ids; any ONE satisfies the row (\"G1 or G2\"). 1–10 ids.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "min_level": {
+                  "description": "Minimum level (0 = holding it is enough).",
+                  "type": "integer"
+                },
+                "origin": {
+                  "description": "\"entered\" (a person typed it, the default) or \"suggested\" (drafted by the assistant and accepted by a person).",
+                  "enum": [
+                    "entered",
+                    "suggested"
+                  ],
+                  "type": "string"
+                },
+                "regions": {
+                  "description": "ISO 3166-2 region codes this row applies in (\"CA-ON\") or a bare country (\"CA\"); empty = everywhere. The region comes from the JOB's address.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
           },
           "status": {
             "description": "Lifecycle status. Defaults to active; inactive types cannot be selected\nfor new job requests.",
@@ -1044,6 +1112,8 @@
       ],
       "bodyParams": [
         "description",
+        "kind",
+        "level_names",
         "name"
       ],
       "inputSchema": {
@@ -1062,6 +1132,22 @@
             "example": "Repair of household water pipes",
             "maxLength": 4000,
             "type": "string"
+          },
+          "kind": {
+            "description": "\"skill\" (a competency — the default) or \"certification\" (a licence or\ncertificate with a number and an expiry; a technician may self-declare\none, and it counts toward a required skill only once an admin verified\nit). Anything else: SKILL_INVALID_KIND.",
+            "enum": [
+              "skill",
+              "certification"
+            ],
+            "example": "certification",
+            "type": "string"
+          },
+          "level_names": {
+            "description": "Competency levels in ascending order (\"Apprentice\", \"Journeyperson\",\n\"Master\"); level N is the Nth name. Empty = single-level. At most 10,\n1–60 characters each, no duplicates, else SKILL_INVALID_LEVELS.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "name": {
             "description": "Skill name (required). The matching engine hard-filters technicians on\nskills when a booking carries skill_ids.",
@@ -1316,7 +1402,8 @@
         "end_datetime",
         "reason",
         "start_datetime",
-        "technician_id"
+        "technician_id",
+        "type"
       ],
       "inputSchema": {
         "type": "object",
@@ -1332,7 +1419,7 @@
             "type": "string"
           },
           "reason": {
-            "description": "Free-text reason, max 500 characters (e.g. \"Sick call 06:58\").",
+            "description": "Free-text reason, max 500 characters (e.g. \"Sick call 06:58\"). Longer is refused with TIME_OFF_REASON_TOO_LONG.",
             "example": "Vacation",
             "maxLength": 500,
             "type": "string"
@@ -1347,6 +1434,17 @@
             "description": "The technician taking time off (must belong to the business).",
             "example": "550e8400-e29b-41d4-a716-446655440000",
             "format": "uuid",
+            "type": "string"
+          },
+          "type": {
+            "description": "vacation | sick | training | other (default other). Validated server-side (TIME_OFF_INVALID_TYPE).",
+            "enum": [
+              "vacation",
+              "sick",
+              "training",
+              "other"
+            ],
+            "example": "sick",
             "type": "string"
           }
         },
@@ -2228,7 +2326,9 @@
       "pathParams": [],
       "queryParams": [
         "from",
-        "to"
+        "to",
+        "emergency",
+        "job_type_id"
       ],
       "headerParams": [
         {
@@ -2251,6 +2351,15 @@
           "to": {
             "type": "string",
             "description": "End YYYY-MM-DD"
+          },
+          "emergency": {
+            "type": "boolean",
+            "description": "true = the calendar for an emergency (P0) booking: emergency-only days stay bookable and on-call windows outside business hours are offered"
+          },
+          "job_type_id": {
+            "format": "uuid",
+            "type": "string",
+            "description": "Optional job type: a period whose working time cannot hold that type's default visit (duration + set-up + clean-up) from its start is left out. Ignored when the type is unknown or has no default duration, and when the visit is longer than any single stretch of working time (it is then split across days)."
           }
         },
         "required": [
@@ -2331,8 +2440,11 @@
         "service_area_id",
         "scheduled_from",
         "scheduled_to",
+        "include_held",
         "completed_from",
         "completed_to",
+        "attention",
+        "attention_reason",
         "q",
         "sort",
         "page",
@@ -2375,6 +2487,10 @@
             "type": "string",
             "description": "Filter to (YYYY-MM-DD = end of that day in the business timezone, or RFC3339), exclusive"
           },
+          "include_held": {
+            "type": "boolean",
+            "description": "With scheduled_from/scheduled_to: also match a job whose booking hold is live and whose held start falls in the window (it has no scheduled_at yet)"
+          },
           "completed_from": {
             "type": "string",
             "description": "Filter by completion time from (YYYY-MM-DD = start of that day in the business timezone, or RFC3339); range is [from, to). Counts jobs by when they were completed regardless of reschedules."
@@ -2382,6 +2498,14 @@
           "completed_to": {
             "type": "string",
             "description": "Filter by completion time to (YYYY-MM-DD = end of that day in the business timezone, or RFC3339), exclusive"
+          },
+          "attention": {
+            "type": "boolean",
+            "description": "true = only jobs in the needs-attention tray"
+          },
+          "attention_reason": {
+            "type": "string",
+            "description": "Comma-separated tray reasons; only jobs flagged with one of them (implies attention=true). Values: assignment_broken, calendar_conflict, closure_conflict, emergency_unanswered, series_needs_review, skill_requirements_review, no_qualified_technician, qualification_lapsing. An unknown value is JOB_REQUEST_INVALID_INPUT with data.field=attention_reason."
           },
           "q": {
             "type": "string",
@@ -2405,7 +2529,7 @@
     {
       "name": "listJobTypes",
       "title": "List job types",
-      "description": "List job types\n\nReturns the business's service catalog — the job/work-order types it offers (e.g. installation, repair, maintenance, inspection for trades like HVAC, plumbing, electrical, cleaning). Use it to discover the `job_type_id` accepted when booking a job request, or to render a services menu on your own site.",
+      "description": "List job types\n\nReturns the business's service catalog — the job/work-order types it offers (e.g. installation, repair, maintenance, inspection for trades like HVAC, plumbing, electrical, cleaning). Use it to discover the `job_type_id` accepted when booking a job request, or to render a services menu on your own site. Each row carries `priority` (null = not set) and `surcharge` (the business priority-surcharge rule for that priority, null when none).",
       "method": "GET",
       "path": "/job-types",
       "pathParams": [],
@@ -3057,6 +3181,7 @@
       "headerParams": [],
       "bodyParams": [
         "after_hours_override",
+        "calendar_override",
         "mode",
         "start_at",
         "technician_id"
@@ -3070,6 +3195,10 @@
           },
           "after_hours_override": {
             "description": "AfterHoursOverride — drop the non-working-day rejection for a P0 whose\ntechnician the coordinator has already phoned. P0 only\n(JOB_REQUEST_AFTER_HOURS_REQUIRES_P0 otherwise), and the preview then\ncarries an AFTER_HOURS warning. Commit must repeat what the preview was\nrun with.",
+            "type": "boolean"
+          },
+          "calendar_override": {
+            "description": "CalendarOverride — place the job on a day the calendar policy does not\nadmit for it (CALENDAR_DAY_CLOSED / CALENDAR_EMERGENCY_ONLY carry\noverride_available). Recorded as job_day_class_override on commit.",
             "type": "boolean"
           },
           "mode": {
@@ -3136,6 +3265,24 @@
                 "is_lead": {
                   "description": "Whether this slot is the crew lead. Exactly one slot must set it.",
                   "type": "boolean"
+                },
+                "requirements": {
+                  "description": "Hard skill requirements of a BUDDY slot (ignored on the lead, which carries the job's own): each row is satisfied by ANY skill in any_of at min_level or above. Enforced only while the business has \"enforce required skills\" on. Refused with JOB_REQUEST_SKILL_REQUIREMENTS_INVALID.",
+                  "items": {
+                    "properties": {
+                      "any_of": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "min_level": {
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
                 },
                 "skill_ids": {
                   "description": "UUIDs of the skills this slot requires (hard filter for the matching engine). Optional; up to 20.",
@@ -3583,7 +3730,7 @@
     {
       "name": "updateJobType",
       "title": "Rename a job type or change its availability",
-      "description": "Rename a job type or change its availability\n\nEdits a catalog entry in place. A rename applies to NEW bookings only: every job stores the job-type name it was booked with, so existing and completed jobs keep their original label.\n\nPartial update: omit a field to keep it. `name` rejects \"\" because a type must stay identifiable, and must stay unique (JOB_TYPE_DUPLICATE). Setting `status` to inactive is the reversible way to take a type off the booking form; inactive types are refused for new job requests.\n\nDefault quote bundle: default_duration_minutes / default_mobilization_minutes / default_demobilization_minutes follow the same partial rule; omit to keep, 0 to clear, a value to set. Clearing the duration while a buffer stays is refused (JOB_TYPE_INVALID_DEFAULT_DURATION).\n\nRows the platform ships with (`is_system=true`, e.g. the default \"General\" type) keep their name and status read-only (JOB_TYPE_SYSTEM_READ_ONLY); their default quote bundle IS editable. Create your own type if you need different wording.",
+      "description": "Rename a job type or change its availability\n\nEdits a catalog entry in place. A rename applies to NEW bookings only: every job stores the job-type name it was booked with, so existing and completed jobs keep their original label.\n\nPartial update: omit a field to keep it. `name` rejects \"\" because a type must stay identifiable, and must stay unique (JOB_TYPE_DUPLICATE). Setting `status` to inactive is the reversible way to take a type off the booking form; inactive types are refused for new job requests.\n\nDefault quote bundle: default_duration_minutes / default_mobilization_minutes / default_demobilization_minutes follow the same partial rule; omit to keep, 0 to clear, a value to set. Clearing the duration while a buffer stays is refused (JOB_TYPE_INVALID_DEFAULT_DURATION).\n\n`priority` follows the same partial rule: omit to keep, \"\" to clear, p0..p3 to set (JOB_TYPE_INVALID_PRIORITY otherwise). A change applies to FUTURE bookings only; existing jobs keep their priority and their surcharge snapshot.\n\nRows the platform ships with (`is_system=true`, e.g. the default \"General\" type) keep their name and status read-only (JOB_TYPE_SYSTEM_READ_ONLY); their default quote bundle IS editable. Create your own type if you need different wording.",
       "method": "PUT",
       "path": "/job-types/{id}",
       "pathParams": [
@@ -3595,7 +3742,11 @@
         "default_demobilization_minutes",
         "default_duration_minutes",
         "default_mobilization_minutes",
+        "escalation_keywords",
+        "match_keywords",
         "name",
+        "priority",
+        "skill_requirements",
         "status"
       ],
       "inputSchema": {
@@ -3626,12 +3777,66 @@
             "minimum": 0,
             "type": "integer"
           },
+          "escalation_keywords": {
+            "description": "Omit = keep; [] = clear.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "match_keywords": {
+            "description": "Omit = keep; [] = clear.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "description": "nil = keep; min=1 rejects an explicit \"\".",
             "example": "Survey",
             "maxLength": 255,
             "minLength": 1,
             "type": "string"
+          },
+          "priority": {
+            "description": "Priority a job of this type is booked with when the booking request names none (p0..p3). Omit = keep, \"\" = clear, a value = set; editable on the system \"General\" type too. Changing it affects FUTURE bookings only. Refused with JOB_TYPE_INVALID_PRIORITY when not p0..p3 (legacy \"emergency\" = p0).",
+            "example": "p1",
+            "type": "string"
+          },
+          "skill_requirements": {
+            "description": "Omit = keep; [] = clear; a list = replace (each row validated like on create). Rows sent back unchanged keep their original confirmation.",
+            "items": {
+              "properties": {
+                "any_of": {
+                  "description": "Skill ids; any ONE satisfies the row (\"G1 or G2\"). 1–10 ids.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "min_level": {
+                  "description": "Minimum level (0 = holding it is enough).",
+                  "type": "integer"
+                },
+                "origin": {
+                  "description": "\"entered\" (a person typed it, the default) or \"suggested\" (drafted by the assistant and accepted by a person).",
+                  "enum": [
+                    "entered",
+                    "suggested"
+                  ],
+                  "type": "string"
+                },
+                "regions": {
+                  "description": "ISO 3166-2 region codes this row applies in (\"CA-ON\") or a bare country (\"CA\"); empty = everywhere. The region comes from the JOB's address.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
           },
           "status": {
             "enum": [
@@ -3743,6 +3948,8 @@
       "bodyParams": [
         "description",
         "is_active",
+        "kind",
+        "level_names",
         "name"
       ],
       "inputSchema": {
@@ -3761,6 +3968,21 @@
           "is_active": {
             "example": true,
             "type": "boolean"
+          },
+          "kind": {
+            "description": "nil = keep; \"skill\" or \"certification\".",
+            "enum": [
+              "skill",
+              "certification"
+            ],
+            "type": "string"
+          },
+          "level_names": {
+            "description": "nil = keep; [] makes the skill single-level. May not drop below a\nlevel a technician already holds (SKILL_INVALID_LEVELS, data.reason\n= level_in_use).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "name": {
             "description": "nil = keep; min=1 rejects an explicit \"\".",
